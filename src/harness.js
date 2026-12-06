@@ -52,17 +52,53 @@ function _ensureExec(p) {
   return p;
 }
 
+// A bundled luau compiled with -march=native only runs on the CPU (and, with
+// AVX-512, the exact model) it was built on: elsewhere the process dies with
+// SIGILL before printing anything, so every trace used to fail with an empty
+// error. Probe each candidate once and fall back instead.
+const _luauProbe = new Map();
+function luauRuns(p) {
+  if (_luauProbe.has(p)) return _luauProbe.get(p);
+  const os = require('os');
+  const probe = path.join(os.tmpdir(), `deob_probe_${process.pid}.luau`);
+  let ok = false;
+  try {
+    fs.writeFileSync(probe, 'print("deob-probe-ok")\n', 'utf8');
+    const r = require('child_process').spawnSync(p, [probe], { timeout: 15000, encoding: 'utf8' });
+    ok = r.status === 0 && (r.stdout || '').includes('deob-probe-ok');
+    if (!ok) {
+      const why = r.signal ? `killed by ${r.signal}` : `exit ${r.status}`;
+      process.stderr.write(`[!] ${p} does not run here (${why}); ignoring it\n`);
+    }
+  } catch (e) {
+    process.stderr.write(`[!] ${p} could not be started (${e.message}); ignoring it\n`);
+  } finally {
+    try { fs.unlinkSync(probe); } catch {}
+  }
+  _luauProbe.set(p, ok);
+  return ok;
+}
+
 let _luauExe = null;
 function findLuau() {
   if (_luauExe) return _ensureExec(_luauExe);
   const exe = process.platform === 'win32' ? 'luau.exe' : 'luau';
-  const local = path.join(BIN, exe);
-  if (fs.existsSync(local)) { _luauExe = _ensureExec(local); return _luauExe; }
+  const portable = process.platform === 'win32' ? 'luau-portable.exe' : 'luau-portable';
+  const candidates = [path.join(BIN, exe), path.join(BIN, portable)];
   const pathEnv = process.env.PATH || '';
-  for (const d of pathEnv.split(path.delimiter)) {
-    const p = path.join(d, exe);
-    if (fs.existsSync(p)) { _luauExe = _ensureExec(p); return _luauExe; }
+  for (const d of pathEnv.split(path.delimiter)) candidates.push(path.join(d, exe));
+  for (const p of candidates) {
+    if (!fs.existsSync(p)) continue;
+    _ensureExec(p);
+    if (luauRuns(p)) { _luauExe = p; return _luauExe; }
   }
+  const local = path.join(BIN, exe);
+  throw new Error(
+    'no usable luau binary. ' + (fs.existsSync(local)
+      ? `The bundled ${local} crashed on this machine (a -march=native build only runs on the CPU it was compiled on). `
+      : '') +
+    'Rebuild a portable one: `python build_luau.py --portable --src <luau checkout>` (needs g++/cmake + git), then re-run.'
+  );
   if (process.platform !== 'win32') {
     throw new Error('luau not found: build it with build_luau.py or put it in ' + BIN);
   }
@@ -235,7 +271,7 @@ async function runOnce(luau, source, cfg, hpath, timeoutSec, keepHarness, chunks
   const harness = buildHarness(source, cfg, chunks);
   fs.writeFileSync(hpath, harness, 'latin1');
 
-  const { body, err } = await _communicate([luau, hpath], timeoutSec * 1000, STALL * 1000);
+  const { body, err, code, signal } = await _communicate([luau, hpath], timeoutSec * 1000, STALL * 1000);
 
   if (!keepHarness && fs.existsSync(hpath)) {
     try { fs.unlinkSync(hpath); } catch {}
@@ -247,7 +283,11 @@ async function runOnce(luau, source, cfg, hpath, timeoutSec, keepHarness, chunks
   if (process.env.DEOB_RAW) { try { fs.appendFileSync(process.env.DEOB_RAW, LAST_RAW, 'latin1'); } catch {} }
   const m = new RegExp(mark('ENVLOG-BEGIN') + '\\n([\\s\\S]*?)' + mark('ENVLOG-END')).exec(stdout);
   if (!m) {
-    return { body: null, err: stdout.slice(-3000) + '\n' + err.slice(-3000) };
+    // Say how the interpreter ended: a signal (SIGILL/SIGKILL) otherwise
+    // surfaces as an empty error message.
+    const how = signal ? `luau was killed by ${signal}` : (code ? `luau exited with code ${code}` : '');
+    const tail = (stdout.slice(-3000) + '\n' + err.slice(-3000)).trim();
+    return { body: null, err: (tail ? tail + '\n' : '') + (how ? `[${how}]` : '') };
   }
   let result = m[1];
   for (const hp of [hpath, hpath.replace(/\\/g, '/')]) {
@@ -265,6 +305,8 @@ function _communicate(cmd, timeoutMs, stallMs) {
     const outBufs = [], errBufs = [];
     let lastOutput = Date.now();
     let done = false;
+    let closeCode = null;
+    let closeSignal = null;
 
     function finish() {
       if (done) return;
@@ -273,12 +315,14 @@ function _communicate(cmd, timeoutMs, stallMs) {
       resolve({
         body: Buffer.concat(outBufs).toString('utf8', 0, undefined),
         err: Buffer.concat(errBufs).toString('utf8', 0, undefined),
+        code: closeCode,
+        signal: closeSignal,
       });
     }
 
     proc.stdout.on('data', b => { outBufs.push(b); lastOutput = Date.now(); });
     proc.stderr.on('data', b => { errBufs.push(b); lastOutput = Date.now(); });
-    proc.on('close', finish);
+    proc.on('close', (code, signal) => { closeCode = code; closeSignal = signal; finish(); });
     proc.on('error', err => { errBufs.push(Buffer.from(err.message)); finish(); });
 
     const start = Date.now();

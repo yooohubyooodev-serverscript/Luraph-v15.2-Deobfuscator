@@ -57,6 +57,18 @@ This tool works against that:
 
 No npm or pip dependencies — the entry point is plain Node.
 
+### If `bin/luau` dies with `Illegal instruction` (SIGILL)
+
+The bundled Linux binary was compiled with `-march=native`, so it only runs on the CPU it was
+built on. The tool now probes it once per run and says so, instead of failing every trace with an
+empty error. Rebuild it for this machine and the probe picks it up automatically:
+
+```shell
+python3 build_luau.py --portable     # needs git + g++ (or cmake); writes bin/luau
+```
+
+A `bin/luau-portable` next to it is accepted too, so the original can stay.
+
 ## Quick start
 
 ```bash

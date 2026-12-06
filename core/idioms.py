@@ -747,3 +747,136 @@ def drop_blank_branches(stmts):
             drop_blank_branches(st.body)
     return stmts
 
+
+def _const_truth(e):
+    """Lua truthiness of a literal: nil and false are false, 0/"" are true."""
+    if isinstance(e, Const):
+        v = e.v
+        if v is None:
+            return False
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, (int, float, bytes, str)):
+            return True
+    return None
+
+def drop_dead_branches(stmts):
+    """A branch whose condition is a literal is not code: keep only the branch
+    that runs. Luraph's opaque predicates fold to a literal once the constants
+    they compare are decrypted, which used to leave `if nil then ... end`
+    blocks all over the output (139 of them in one real v15.2 script)."""
+    out = ST.SBlock() if isinstance(stmts, ST.SBlock) else []
+    for st in stmts:
+        if isinstance(st, ST.SIf):
+            st.then = drop_dead_branches(st.then)
+            st.els = drop_dead_branches(st.els)
+            t = _const_truth(st.cond)
+            if t is not None:
+                out.extend(list(st.then if t else st.els))
+                continue
+        elif isinstance(st, ST.SLoop):
+            st.body = drop_dead_branches(st.body)
+        out.append(st)
+    return out
+
+def _pack_def(st):
+    """`v = table.pack(A)` with exactly one value -> (v, A)."""
+    if not (isinstance(st, CG.AssignS) and len(st.targets) == 1
+            and isinstance(st.targets[0], CG.LocalName) and not getattr(st, "is_local", False)
+            and len(st.values.items) == 1 and st.values.tail is None):
+        return None
+    v = st.values.items[0]
+    if (isinstance(v, CG.CallE) and getattr(v, "method", None) is None
+            and isinstance(v.fn, CG.Global) and v.fn.name == "table.pack"
+            and v.args.tail is None and len(v.args.items) == 1):
+        return st.targets[0].name, v.args.items[0]
+    return None
+
+def _is_pack_read(e, name):
+    return (isinstance(e, CG.Index) and isinstance(e.obj, CG.LocalName) and e.obj.name == name
+            and isinstance(e.key, Const) and e.key.v == 1 and not isinstance(e.key.v, bool))
+
+def _scan_pack(e, name, ok, bad):
+    if e is None:
+        return
+    if _is_pack_read(e, name):
+        ok.append(e)
+        return
+    if isinstance(e, CG.LocalName) and e.name == name:
+        bad.append(e)
+        return
+    for c in CG.children(e):
+        _scan_pack(c, name, ok, bad)
+
+def _iter_stmts(stmts):
+    for st in stmts:
+        yield st
+        for b in _sub_blocks(st):
+            yield from _iter_stmts(b)
+
+def _delete_stmt(stmts, target):
+    for i, st in enumerate(stmts):
+        if st is target:
+            del stmts[i]
+            return True
+        for b in _sub_blocks(st):
+            if _delete_stmt(b, target):
+                return True
+    return False
+
+def inline_single_packs(body, limit=400):
+    """v = table.pack(A) ... v[1]  ->  A in every read, the definition dropped.
+
+    Luraph keeps each instruction's result list in a packed register; when the
+    list holds a single value and the register is read nowhere but `v[1]`, the
+    pack only hides the expression (2,279 of them in one real v15.2 script).
+    A multi-value A is left alone (`f(v[1])` passes one value, `f(g())` all of
+    them), the register must not appear in a closure, and the reads must come
+    after the definition because A may call something."""
+    import re
+    if _positions(body) is None:
+        return body          # a state machine: no textual order to move A along
+    for _ in range(limit):
+        where = _positions(body)
+        if where is None:
+            return body
+        pos = where[0]
+        _, writes, text = name_counts(body)
+        nested = "\n".join(text)
+        hit = None
+        for st in _iter_stmts(body):
+            d = _pack_def(st)
+            if d is None:
+                continue
+            name, a = d
+            if writes.get(name) != 1 or name in ("nil", "true", "false"):
+                continue
+            if re.search(r"(?<![\w.])%s\b" % re.escape(name), nested):
+                continue
+            if CG.expands(a):
+                continue
+            ok, bad, readers = [], [], []
+            for st2 in _iter_stmts(body):
+                ok2, bad2 = [], []
+                for e in _stmt_exprs(st2):
+                    _scan_pack(e, name, ok2, bad2)
+                if bad2:
+                    bad.append(st2)
+                    break
+                if ok2:
+                    ok += ok2
+                    readers.append(st2)
+            if bad or not ok:
+                continue
+            ip = pos[id(st)][0]
+            if any(pos[id(s)][0] <= ip for s in readers):
+                continue
+            hit = (st, name, a, readers)
+            break
+        if hit is None:
+            return body
+        st, name, a, readers = hit
+        for st2 in readers:
+            _map_stmt_exprs(st2, lambda x: a if _is_pack_read(x, name) else None)
+        _delete_stmt(body, st)
+    return body

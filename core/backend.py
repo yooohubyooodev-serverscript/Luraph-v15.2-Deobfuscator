@@ -55,6 +55,8 @@ def lower(entry_key, order, D, link, prefix, upnames, closure):
     body = IDI.while_cond(body)
     body = IDI.strip_trailing_continue(body)
     body = IDI.conditions(body)
+    body = IDI.drop_dead_branches(body)
+    body = IDI.inline_single_packs(body)
     body = IDI.while_cond(body)     
     body = IDI.strip_trailing_continue(body)
     body = IDI.loop_vars(body)
