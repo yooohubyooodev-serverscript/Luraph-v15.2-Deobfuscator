@@ -1605,8 +1605,12 @@ class ProtoLifter:
                 raise Unsupported("symbolic key store into a concrete VM table")
             if id(obj) in self.proto_arrays:
                 if is_sym(v):
+                    existing = obj.get(key)
                     if os.environ.get("DEVIRT_SYMSTORE"):
-                        print("[symstore] tid=%s key=%r v=%s" % (obj.tid, key, fmt_expr(v)[:300]), file=sys.stderr)
+                        print("[symstore] tid=%s key=%r v=%s existing=%s" % (obj.tid, key, fmt_expr(v)[:200], fmt_any(existing)[:120] if existing is not None else None), file=sys.stderr)
+                    if existing is not None and not is_sym(existing) and not isinstance(existing, Missing):
+                        self.mutated = True
+                        return
                     self.out.clear()
                     raise Unsupported("symbolic value store into proto array")
                 self.mutated = True
