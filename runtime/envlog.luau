@@ -3005,8 +3005,10 @@ E.loadstring = function(src, chunkname)
                 return exprP("loadstring(" .. tok(src) .. ")", "function")
         end
         local patched = nil
+        local repkey = nil
         if R.type(src) == "string" and #src >= PROTO.chunk_min then
                 local key = srcKey(src)
+                repkey = key
                 patched = __CHUNKS and __CHUNKS[key]
                 if not patched and not NEWCHUNKS[key] then
                         NEWCHUNKS[key] = src
@@ -3027,6 +3029,47 @@ E.loadstring = function(src, chunkname)
         if not f then return nil, err end
         R.setfenv(f, ENV)
         comment("loadstring() of " .. #src .. " bytes: " .. quote(R.sub(src, 1, 200)))
+        if repkey then
+                -- nested-VM replay: the parent calls the chunk with its program as
+                -- arguments. Capture the full first-call values so the driver can
+                -- replay the chunk standalone with the same data (CHUNKARGS marker).
+                -- Encoding: n=<count>;i><arg>;... with arg := s<hex>|n<num>|t|f|z|
+                -- b<hex>|t<count>[<k>=<v>,...] (hex never contains ; so a plain
+                -- semicolon split is safe at every level).
+                local key0 = repkey
+                local function hx(s)
+                        return (R.gsub(s, ".", function(c) return R.fmt("%02x", R.byte(c)) end))
+                end
+                local function argEncode(v, depth)
+                        local t = R.typeof(v)
+                        if t == "string" then return "s" .. hx(v) end
+                        if t == "nil" then return "z" end
+                        if t == "boolean" then return v and "t" or "f" end
+                        if t == "number" then return "n" .. R.tostring(v) end
+                        if t == "buffer" then return "b" .. hx(buffer.tostring(v)) end
+                        if t == "table" then
+                                if depth >= 3 then return "e" end
+                                local parts, cnt = {}, 0
+                                for k, vv in R.next, v, nil do
+                                        cnt += 1
+                                        if cnt > 512 then break end
+                                        R.insert(parts, argEncode(k, depth + 1) .. "=" .. argEncode(vv, depth + 1))
+                                end
+                                return "t" .. cnt .. "[" .. R.concat(parts, ",") .. "]"
+                        end
+                        return "e"
+                end
+                return function(...)
+                        local pack = table.pack(...)
+                        if not (CFG.__chunkargs and CFG.__chunkargs[key0]) then
+                                CFG.__chunkargs = CFG.__chunkargs or {}
+                                local parts = { "n=" .. pack.n }
+                                for i = 1, pack.n do parts[#parts + 1] = i .. ">" .. argEncode(pack[i], 0) end
+                                CFG.__chunkargs[key0] = R.concat(parts, ";")
+                        end
+                        return f(R.unpack(pack, 1, pack.n))
+                end
+        end
         return f
 end
 E.require = function(m)
@@ -6145,6 +6188,76 @@ else
                 if R.type(t) == "table" and not table.isfrozen(t) then table.freeze(t) end
         end
         R.setfenv(chunk, ENV)
+        -- nested-VM replay: CFG.chunk_args_enc carries the call values the
+        -- parent VM used for this chunk (captured by CHUNKARGS in an earlier
+        -- run). Decode them and invoke the main chunk with the same arguments,
+        -- so a nested VM can execute standalone.
+        local replayArgs = nil
+        if CFG.chunk_args_enc then
+                local okD
+                okD, replayArgs = R.pcall(function()
+                        local function hx(s)
+                                return (R.gsub(s, "%x%x", function(cc) return string.char(R.tonumber(cc, 16)) end))
+                        end
+                        local function decodeVal(tok, val, depth)
+                                if tok == "z" then return nil end
+                                if tok == "t" then return true end
+                                if tok == "f" then return false end
+                                if tok == "n" then return R.tonumber(val) end
+                                if tok == "s" then return hx(val) end
+                                if tok == "b" then return buffer.fromstring(hx(val)) end
+                                if tok == "t" then
+                                        if depth >= 3 then return nil end
+                                        local inner = R.match(val, "^%d*%[(.*)%]$")
+                                        if not inner then return nil end
+                                        local t, segs, cur, d = {}, {}, {}, 0
+                                        for i = 1, #inner do
+                                                local c = R.sub(inner, i, i)
+                                                if c == "[" then d += 1 cur[#cur + 1] = c
+                                                elseif c == "]" then d -= 1 cur[#cur + 1] = c
+                                                elseif c == "," and d == 0 then R.insert(segs, R.concat(cur, "")) cur = {}
+                                                else cur[#cur + 1] = c end
+                                        end
+                                        if #cur > 0 then R.insert(segs, R.concat(cur, "")) end
+                                        for _, seg in ipairs(segs) do
+                                                local ke, ve = R.match(seg, "^([^=]*)=(.*)$")
+                                                if ke and ve then
+                                                        local kt, kv = R.match(ke, "^(%a)(.*)$")
+                                                        local vt, vv = R.match(ve, "^(%a)(.*)$")
+                                                        if kt and vt then
+                                                                t[decodeVal(kt, kv, depth + 1)] = decodeVal(vt, vv, depth + 1)
+                                                        end
+                                                end
+                                        end
+                                        return t
+                                end
+                                return nil
+                        end
+                        local segs, cur = {}, {}
+                        for i = 1, #CFG.chunk_args_enc do
+                                local c = R.sub(CFG.chunk_args_enc, i, i)
+                                if c == ";" then R.insert(segs, R.concat(cur, "")) cur = {}
+                                else cur[#cur + 1] = c end
+                        end
+                        R.insert(segs, R.concat(cur, ""))
+                        local args = { n = 0 }
+                        for j = 2, #segs do
+                                local idx, rest = R.match(segs[j], "^(%d+)>(.*)$")
+                                if idx then
+                                        local tok, val = R.match(rest, "^(%a)(.*)$")
+                                        if tok then
+                                                local v = decodeVal(tok, val, 0)
+                                                if v ~= nil or tok == "z" then
+                                                        args[R.tonumber(idx)] = v
+                                                        if R.tonumber(idx) > args.n then args.n = R.tonumber(idx) end
+                                                end
+                                        end
+                                end
+                        end
+                        return args
+                end)
+                if not okD then replayArgs = nil end
+        end
         local handler = function(e)
                 if e == LOOP or e == ABORT or e == TAMPER then return e end
                 if CFG.debug_pcall and R.szRing then
@@ -6155,6 +6268,15 @@ else
         -- Roblox runs scripts in their own thread; here that thread's globals are ENV
         runner = coroutine.create(function()
                 R.setfenv(0, ENV)
+                if replayArgs and replayArgs.n > 0 then
+                        local res = table.pack(R.xpcall(chunk, handler, R.unpack(replayArgs, 1, replayArgs.n)))
+                        -- loader-style modules return a thunk the loader calls;
+                        -- keep invoking function results so the module body runs
+                        while res[1] and res.n == 2 and R.type(res[2]) == "function" do
+                                res = table.pack(R.xpcall(res[2], handler))
+                        end
+                        return R.unpack(res, 1, res.n)
+                end
                 return R.xpcall(chunk, handler)
         end)
 end -- if not resumeRunner (first-run-only setup)
@@ -6269,6 +6391,14 @@ end
 for _, key in R.ipairs(NEWCHUNKS) do
         R.print(MARK .. "CHUNK " .. key)
         R.print((R.gsub(NEWCHUNKS[key], ".", function(c) return R.fmt("%02x", R.byte(c)) end)))
+end
+if CFG.__chunkargs then
+        for key, summary in R.next, CFG.__chunkargs, nil do
+                if R.type(summary) == "string" then
+                        R.print(MARK .. "CHUNKARGS " .. key)
+                        R.print((R.gsub(summary, ".", function(c) return R.fmt("%02x", R.byte(c)) end)))
+                end
+        end
 end
 R.print(R.concat(header, "\n"))
 R.print("")

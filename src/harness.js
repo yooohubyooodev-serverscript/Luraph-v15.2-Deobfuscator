@@ -302,6 +302,18 @@ function takeChunks(body) {
   return { chunks: found, body };
 }
 
+// Call arguments the parent VM passed to a loadstring'd chunk (first call),
+// reported by the sandbox as a shape summary. Needed to replay a nested VM
+// chunk standalone: without these values the chunk cannot run on its own.
+function takeChunkArgs(body) {
+  const found = {};
+  body = body.replace(new RegExp(mark('CHUNKARGS ') + '(\\S+)\\n([0-9a-f]*)\\n', 'g'), (_, k, hx) => {
+    found[k] = Buffer.from(hx, 'hex').toString('latin1');
+    return '';
+  });
+  return { chunkArgs: found, body };
+}
+
 class HarnessServer {
   constructor(luau, source, cfg, chunks = {}) {
     const os = require('os');
@@ -445,7 +457,7 @@ class Runner {
 
 module.exports = {
   findLuau, luauAst, chunkKey, longString, luaValue,
-  buildHarness, runOnce, takeChunks, takeP2d, p2dMiss,
+  buildHarness, runOnce, takeChunks, takeChunkArgs, takeP2d, p2dMiss,
   loadP2dCache, p2dCachePath, traceText, sameTrace,
   HarnessServer, Runner,
   getLastRaw: () => LAST_RAW,

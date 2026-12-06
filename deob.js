@@ -3,8 +3,10 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const detectModule = require('./src/detect');
 const driver = require('./src/driver');
+const pyenv = require('./src/pyenv');
 
 const SUPPORTED_EXTENSIONS = ['.lua', '.luau'];
 
@@ -101,7 +103,7 @@ class Job {
   }
 }
 
-const ARTIFACT_SUFFIX_RE = /^(strings\.txt|protos\.json|devirt\.luau|chunk_\d+_\d+\.luau)$/;
+const ARTIFACT_SUFFIX_RE = /^(strings\.txt|protos\.json|devirt\.luau|chunk_\d+_\d+\.(luau|args\.txt))$/;
 
 // Side artifacts (.strings.txt, .protos.json, .chunk_*.luau) are written next
 // to the trace path. Without --debug that is a temp workdir which is deleted
@@ -129,6 +131,28 @@ function copyArtifacts(job, final) {
     copied.push(dst);
   }
   return copied;
+}
+
+// Reorganize a lifted result into a navigable file (metadata header, function
+// index, bannered sections, strings appendix). Best-effort: any failure keeps
+// the plain result untouched.
+function organizeResult(final, copied, tag) {
+  let size = 0;
+  try { size = fs.statSync(final).size; } catch { return; }
+  if (size === 0) return;
+  let py;
+  try { py = pyenv.getPythonBin(); } catch { return; }
+  const stringsArtifact = (copied || []).find(p => /\.strings\.txt$/.test(p));
+  const outPath = final.replace(/\.lua$/, '') + '.reorganized.lua';
+  const argv = [path.join(__dirname, 'reconstruct.py'), final, '-o', outPath];
+  if (stringsArtifact) argv.push('--strings', stringsArtifact);
+  argv.push('--meta', `obfuscator: ${tag}`);
+  try {
+    execFileSync(py, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
+    process.stderr.write(`[+] reorganized: ${outPath}\n`);
+  } catch (err) {
+    process.stderr.write(`[!] reorganize failed: ${err.message || err}\n`);
+  }
 }
 
 const NESTED_VM_NOTE =
@@ -184,6 +208,14 @@ async function recurseChunks(copied, args) {
       strings: true,
       depth: args.depth - 1,
     });
+    const argsPath = chunkPath.replace(/\.luau$/, '.args.txt');
+    if (fs.existsSync(argsPath)) {
+      const enc = fs.readFileSync(argsPath, 'latin1').trim();
+      if (enc) {
+        childArgs.cfgJson = Object.assign({}, args.cfgJson, { chunk_args_enc: enc });
+        process.stderr.write(`[*] ${tag}: replaying with captured call arguments (${enc.length} bytes)\n`);
+      }
+    }
     try {
       const childResult = await processFile(chunkPath, childArgs);
       if (childResult && fs.existsSync(childResult) && fs.statSync(childResult).size < 64) {
@@ -306,6 +338,7 @@ async function processFile(absInput, args) {
       process.stderr.write(`[+] result: ${final}\n`);
       const copied = copyArtifacts(job, final);
       await recurseChunks(copied, args);
+      organizeResult(final, copied, plugin.label);
       reportThinResult(final, copied, path.basename(absInput));
       return final;
     }
