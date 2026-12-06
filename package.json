@@ -1,0 +1,28 @@
+{
+  "name": "luraph-v15-deobfuscator",
+  "version": "1.0.0",
+  "description": "Defensive deobfuscator for Luraph v15 / v15.1 protected Luau scripts",
+  "main": "deob.js",
+  "bin": {
+    "deob": "./deob.js"
+  },
+  "scripts": {
+    "start": "node deob.js"
+  },
+  "keywords": [
+    "luraph",
+    "deobfuscator",
+    "roblox",
+    "luau"
+  ],
+  "author": "yooohubyooodev-serverscript",
+  "license": "MIT",
+  "type": "commonjs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yooohubyooodev-serverscript/Luraph-v15.2-Deobfuscator.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yooohubyooodev-serverscript/Luraph-v15.2-Deobfuscator/issues"
+  }
+}
