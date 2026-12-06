@@ -101,7 +101,7 @@ class Job {
   }
 }
 
-const ARTIFACT_SUFFIX_RE = /^(strings\.txt|protos\.json|devirt\.luau|chunk_\d+_\d+\.luau)$/;
+const ARTIFACT_SUFFIX_RE = /^(strings\.txt|protos\.json|devirt\.luau|chunk_\d+_\d+\.(luau|args\.txt))$/;
 
 // Side artifacts (.strings.txt, .protos.json, .chunk_*.luau) are written next
 // to the trace path. Without --debug that is a temp workdir which is deleted
@@ -184,6 +184,14 @@ async function recurseChunks(copied, args) {
       strings: true,
       depth: args.depth - 1,
     });
+    const argsPath = chunkPath.replace(/\.luau$/, '.args.txt');
+    if (fs.existsSync(argsPath)) {
+      const enc = fs.readFileSync(argsPath, 'latin1').trim();
+      if (enc) {
+        childArgs.cfgJson = Object.assign({}, args.cfgJson, { chunk_args_enc: enc });
+        process.stderr.write(`[*] ${tag}: replaying with captured call arguments (${enc.length} bytes)\n`);
+      }
+    }
     try {
       const childResult = await processFile(chunkPath, childArgs);
       if (childResult && fs.existsSync(childResult) && fs.statSync(childResult).size < 64) {

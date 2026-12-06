@@ -44,6 +44,7 @@ async function run(job) {
   const skip = [];
   const chunks = {};
   const rawChunks = {};
+  const chunkArgs = {};
   let body = null;
   let trapped = null;
   let cfg = null;
@@ -75,6 +76,9 @@ async function run(job) {
 
     const { chunks: found, body: cleanBody } = harness.takeChunks(body);
     body = cleanBody;
+    const { chunkArgs: foundArgs, body: bodyNoArgs } = harness.takeChunkArgs(body);
+    body = bodyNoArgs;
+    Object.assign(chunkArgs, foundArgs);
     let added = 0;
     for (const [key, src] of found) {
       if (!chunks[key]) {
@@ -147,9 +151,10 @@ async function run(job) {
     } else {
       job.write(ppath, protosJson);
       if (devirtOn) {
-        const chunkPaths = Object.entries(rawChunks).map(([k, src]) =>
-          job.write(job.path(`.chunk_${k}.luau`), src, 'latin1')
-        );
+        const chunkPaths = Object.entries(rawChunks).map(([k, src]) => {
+          if (chunkArgs[k]) job.write(job.path(`.chunk_${k}.args.txt`), chunkArgs[k]);
+          return job.write(job.path(`.chunk_${k}.luau`), src, 'latin1');
+        });
 
         const cfgData = {
           input: job.input,
