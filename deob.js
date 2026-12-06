@@ -27,6 +27,7 @@ function parseArgs(argv) {
     devirtRounds: 200,
     executor: 'Wave',
     inputText: null,
+    depth: 1,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -48,6 +49,7 @@ function parseArgs(argv) {
     else if (a === '--devirt-rounds') { args.devirtRounds = parseInt(argv[++i], 10); }
     else if (a === '--executor') { args.executor = argv[++i]; }
     else if (a === '--input-text') { args.inputText = argv[++i]; }
+    else if (a === '--depth') { args.depth = parseInt(argv[++i], 10); }
     else if (a === '--cfg-json') {
       // extra harness CFG as inline JSON or '@file.json' (e.g. readfile_map,
       // http_map, real_json) -- merged into the cfg of every run
@@ -96,6 +98,100 @@ class Job {
 
   get outdir() {
     return path.dirname(path.resolve(this.tracePath));
+  }
+}
+
+const ARTIFACT_SUFFIX_RE = /^(strings\.txt|protos\.json|devirt\.luau|chunk_\d+_\d+\.luau)$/;
+
+// Side artifacts (.strings.txt, .protos.json, .chunk_*.luau) are written next
+// to the trace path. Without --debug that is a temp workdir which is deleted
+// at the end of the run, so copy everything next to the final result.
+function copyArtifacts(job, final) {
+  const base = job.tracePath.replace(/\.(deobf\.luau|luau)$/, '');
+  const prefix = path.basename(base) + '.';
+  let names;
+  try {
+    names = fs.readdirSync(path.dirname(base));
+  } catch {
+    return [];
+  }
+  const copied = [];
+  for (const name of names) {
+    if (!name.startsWith(prefix)) continue;
+    const suffix = name.slice(prefix.length);
+    if (!ARTIFACT_SUFFIX_RE.test(suffix)) continue;
+    const src = path.join(path.dirname(base), name);
+    const dst = String(final) + '.' + suffix;
+    if (path.resolve(src) !== path.resolve(dst)) {
+      fs.copyFileSync(src, dst);
+      process.stderr.write(`[+] artifact: ${dst}\n`);
+    }
+    copied.push(dst);
+  }
+  return copied;
+}
+
+const NESTED_VM_NOTE =
+  '[!] {tag}: the nested VM cannot run standalone — it receives its program\n' +
+  '    (bytecode/constants) as call arguments from the parent VM at runtime.\n' +
+  "    The parent's .strings.txt still contains every string the nested layer\n" +
+  '    decrypted while executing inside the parent trace.\n';
+
+const ARGV_ENTRY_RE = /\):\s*[A-Za-z_]\w*\s*\(\s*\.\.\.\s*\)\s*;\s*$/;
+
+// A lifted layer under 500 bytes is either empty (trace failed before any code
+// ran) or a thin shell around a recovered chunk. Say which, instead of
+// presenting a useless result as success.
+function reportThinResult(final, copied, tag) {
+  let size = 0;
+  try { size = fs.statSync(final).size; } catch { return; }
+  if (size >= 500) return;
+  const chunks = copied.filter(p => /\.chunk_\d+_\d+\.luau$/.test(p));
+  if (chunks.length > 0) {
+    process.stderr.write(`[!] ${tag}: the lifted outer layer is a thin shell (${size} bytes) — the real program is the recovered chunk:\n`);
+    for (const c of chunks) process.stderr.write(`    ${c}\n`);
+  } else if (size < 64) {
+    process.stderr.write(
+      `[!] ${tag}: the trace produced nothing liftable — this file is a Luraph VM module whose\n` +
+      '    entry (":...(...)" at the end of the file) receives its program as call arguments\n' +
+      '    from a loader. Standalone execution fails before any code runs, so without the\n' +
+      '    loader there is nothing to devirtualize.\n');
+  }
+}
+
+// A recovered chunk may itself be obfuscated (a VM inside a VM). Feed every
+// chunk that still detects as an obfuscator back through the full pipeline,
+// depth-limited. Plain payloads (the real program) are left as they are.
+async function recurseChunks(copied, args) {
+  if (!args.depth || args.depth <= 0) return;
+  const chunkFiles = copied.filter(p => /\.chunk_\d+_\d+\.luau$/.test(p));
+  for (const chunkPath of chunkFiles) {
+    const tag = path.basename(chunkPath);
+    let det;
+    try {
+      det = detectModule.detect(fs.readFileSync(chunkPath, 'latin1'));
+    } catch {
+      continue;
+    }
+    if (det.plugin.name === 'generic' || det.confidence < 0.5) {
+      process.stderr.write(`[*] ${tag}: plain payload recovered (no nested obfuscation) — this is the recovered program\n`);
+      continue;
+    }
+    process.stderr.write(`[*] ${tag}: nested ${det.plugin.label} (${det.confidence.toFixed(2)}); running the pipeline on it (--depth ${args.depth})\n`);
+    const childArgs = Object.assign({}, args, {
+      inputs: [chunkPath],
+      output: chunkPath.replace(/\.luau$/, '.inner.lua'),
+      strings: true,
+      depth: args.depth - 1,
+    });
+    try {
+      const childResult = await processFile(chunkPath, childArgs);
+      if (childResult && fs.existsSync(childResult) && fs.statSync(childResult).size < 64) {
+        process.stderr.write(NESTED_VM_NOTE.replace(/\{tag\}/g, tag));
+      }
+    } catch (err) {
+      process.stderr.write(`[!] recursion into ${tag} failed: ${err.message || err}\n`);
+    }
   }
 }
 
@@ -154,6 +250,10 @@ async function processFile(absInput, args) {
 
   process.stderr.write(`[*] obfuscator: ${plugin.label} (detected, ${confidence.toFixed(2)})\n`);
 
+  if (ARGV_ENTRY_RE.test(source)) {
+    process.stderr.write('[*] module-style entry (":...(...)" at the end): this file expects call arguments from its loader; the trace may fail before capturing anything\n');
+  }
+
   const outdir = path.join(path.dirname(absInput), 'output');
   fs.mkdirSync(outdir, { recursive: true });
 
@@ -204,6 +304,9 @@ async function processFile(absInput, args) {
       content = content.replace(/^(\s*--(?:[ \t]*(?:Deobfuscated by|Detected obfuscation|Local names are inferred|source:|NOTE: reconstructed|during the trace)[^\n]*\n?|\s*\n))+/, '');
       fs.writeFileSync(final, content, 'utf8');
       process.stderr.write(`[+] result: ${final}\n`);
+      const copied = copyArtifacts(job, final);
+      await recurseChunks(copied, args);
+      reportThinResult(final, copied, path.basename(absInput));
       return final;
     }
     process.stderr.write(`[!] no result for ${path.basename(absInput)}\n`);
@@ -219,7 +322,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
 
   if (args.inputs.length === 0) {
-    console.error('Usage: node deob.js <input.lua | folder> [more_files_or_folders...] [-o <output.lua>] [--plugin <name>] [--no-devirt] [--debug] [--detect]');
+    console.error('Usage: node deob.js <input.lua | folder> [more_files_or_folders...] [-o <output.lua>] [--plugin <name>] [--no-devirt] [--debug] [--detect] [--depth <n>]');
     process.exit(2);
   }
 
