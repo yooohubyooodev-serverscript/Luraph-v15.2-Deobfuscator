@@ -1,100 +1,104 @@
-# ข้างในมันทำงานอย่างไร
+# How it works
 
-เอกสารนี้อธิบายเส้นทางการทำงานตามที่ **โค้ดในรีโปนี้ทำจริง** (อ่านจาก `deob.js`, `src/`, `core/`)
-ไม่ใช่คำอธิบายทฤษฎีลอย ๆ
+This describes what the code in this repo actually does — `deob.js`, `src/` and `core/`.
 
 ---
 
-## 1. ตรวจชนิดก่อนแตะอะไร
+## 1. Detection comes first
 
-`src/detect.js` มีปลั๊กอินอยู่ไม่กี่ตัวและให้คะแนนกัน:
+`src/detect.js` holds a few plugins and scores them:
 
-- **Luraph** — ถ้าอ่าน 500 ไบต์แรกเจอหัวไฟล์ `This file was protected using Luraph Obfuscator vX.Y`
-  จะได้ 1.00 (v15.2), 0.95 (v15 อื่น) หรือ 0.30 (เวอร์ชันเก่ากว่า)
-  ถ้าไม่มีหัวไฟล์ จะสแกนหา `return setmetatable({` ใน 64 KB แรก แล้วดูว่าในก้อนนั้นมีรูปทรง
-  `[n]=bit32.x` หรือคำว่า `LPH` ไหม — ถ้าใช่ 0.85
-- **Luarmor whitelist client** — นับลายเซ็น 8 แบบ (เช่น `luarmor.net`, `luraph_runtime1(`,
-  `Kick("[Luarmor]`) ถ้าเจอ 4 ขึ้นไป = 1.00
-- ต่ำกว่า 0.50 ถือว่า "ไม่รู้จัก" → ทำได้แค่ trace พฤติกรรม
+- **Luraph** — if the first 500 bytes contain `This file was protected using Luraph Obfuscator vX.Y`
+  it scores 1.00 (v15.2), 0.95 (other v15 builds) or 0.30 (older generations).
+  Without a header it scans the first 64 KB for `return setmetatable({` and checks whether that chunk
+  contains the VM shape `[n]=bit32.x` or the string `LPH` — if so, 0.85.
+- **Luarmor whitelist client** — counts eight signatures (`luarmor.net`, `luraph_runtime1(`,
+  `Kick("[Luarmor]`, ...). Four or more hits score 1.00.
+- Below 0.50 nothing is claimed: the file is treated as unknown and only traced.
 
-ผลตรวจยังใช้ตัดสินเส้นทางด้วย: เจอ Luarmor จะไม่พยายามแกะ (เพราะต้องล็อกอินก่อนถึงจะได้เนื้อหา)
+The plugin also decides the route: a Luarmor client is not devirtualized, because its payload only
+exists after a live auth handshake.
 
-## 2. แกะชั้นนอก: แทรกจุดวัดแล้วรันในกล่องทราย
+## 2. Outer layer: instrument, then run in a sandbox
 
-`src/vmmap.js` แปลงไฟล์เป็น AST (ผ่าน `bin/luau-ast`) หา **ลูปแจกจ่ายคำสั่งของ VM** กับ
-**ฟังก์ชันที่สร้าง closure** แล้วแทรกจุดวัดที่ไม่เปลี่ยนพฤติกรรมเดิม จากนั้น `src/harness.js`
-รันไฟล์ที่แทรกแล้วใน `runtime/envlog.luau` ซึ่งจำลอง Roblox พอให้สคริปต์วิ่งได้
-(**ไม่มีเน็ตจริง, ไม่มีเกมจริง**) แล้วพิมพ์ข้อมูลกลับมาทาง stdout ด้วยบรรทัดที่ขึ้นต้นด้วย `\0`
-พร้อม nonce ประจำรอบ
+`src/vmmap.js` parses the file into an AST (via `bin/luau-ast`), finds the VM **dispatch loop** and the
+**closure makers**, and inserts instrumentation that does not change behaviour. `src/harness.js` then runs
+the instrumented file inside `runtime/envlog.luau`, a sandbox that imitates just enough Roblox for the
+script to run (**no real network, no real game**), and prints results on stdout as lines starting with
+a `\0` and tagged with a per-run nonce.
 
-`src/driver.js` ทำหน้าที่วนซ้ำ:
+`src/driver.js` loops:
 
-1. รัน → อ่านผล
-2. ถ้าเจอสัญญาณกับดักกันดัดแปลง (`TRIGGER <id>`) → ปิดฟังก์ชันนั้นแล้วรันใหม่
-   และถ้าการปิดทำให้สคริปต์ไปได้สั้นลง มันจะย้อนกลับไปใช้รอบก่อนหน้า (ไม่ยอมแลกความครบกับความถูก)
-3. ถ้าสคริปต์ `loadstring` ก้อน VM ใหม่ → จับก้อนนั้น (`.chunk_*.luau`), แทรกจุดวัดให้มัน แล้วรันใหม่
-   (สูงสุดตาม `--max-runs`)
-4. เก็บผล: proto, string, ไฟล์ที่เขียน, และพฤติกรรมอื่น ๆ
+1. run, read the output;
+2. if an anti-tamper signal appears (`TRIGGER <id>`), disable that function and run again —
+   and if disabling it made the script go *less* far, revert to the previous run
+   (completeness is never traded for correctness);
+3. if the script `loadstring`s a new VM chunk, capture it (`.chunk_*.luau`), instrument it too, and
+   run again (bounded by `--max-runs`);
+4. collect protos, strings, written files and other behaviour.
 
-## 3. ยกโค้ดกลับ (ขั้น Python)
+## 3. Lifting (the Python side)
 
-`src/parallel.js` ส่งงานให้ `core/` โดย **แข่งหลายตัวเลือกพร้อมกัน** (PyPy ถ้ามี + CPython ที่ล็อก
-hash seed ต่างกัน) เพราะผลลัพธ์ของตัวยกขึ้นกับลำดับ hash จริง ๆ — เก็บอันที่ยกได้ครบที่สุด
-(บล็อกค้างน้อยสุด แล้วฟังก์ชันมากสุด) ถ้าตัวไหนได้ 0 บล็อกค้างก็หยุดแข่ง
+`src/parallel.js` hands the job to `core/` and **races several candidates** (PyPy when present plus CPython
+with different fixed hash seeds), because lifting really does depend on hash order. It keeps the candidate
+with the fewest unlifted blocks, then the most functions, and stops early if one reaches zero.
 
-ใน `core/` งานแบ่งเป็น:
+Inside `core/`:
 
-| ขั้น | ไฟล์ | ทำอะไร |
+| Step | Files | What happens |
 |---|---|---|
-| อ่านคำสั่ง | `lexer.py`, `ir.py` | แปลง bytecode ของ VM เป็น IR |
-| เดินค่า | `luasym.py` | ไล่แบบ SCCP — ค่าคงที่ที่ยังไม่รู้จะถามกลับไปยังกล่องทรายที่ยังรันอยู่ (IPC) เพื่อถอดสด ๆ |
-| โครงสร้าง | `structure.py`, `loops.py` | ประกอบ basic block เป็น CFG, หา dominator, แปลงกลับเป็น `if`/`while`/`for`, ตัดบล็อกที่ไปไม่ถึง |
-| ตัวแปร | `variables.py`, `names.py` | รวม register เป็นตัวแปรเดียวด้วย SSA web แล้วเดาชื่อจากบริบท API ที่เรียก |
-| เขียนโค้ด | `codegen.py`, `backend.py`, `idioms.py` | สร้าง Luau, แปลงเป็น `local function`, จัดการให้เป็นสำนวน Luau |
-| เก็บงาน | `src/tidy.js` | จัดย่อหน้า/เว้นวรรค + ตรวจว่า parse ผ่านจริง |
+| Decode instructions | `lexer.py`, `ir.py` | VM bytecode becomes IR |
+| Walk values | `luasym.py` | SCCP-style walk; unknown constants are requested live over IPC from the still-running sandbox and decrypted there |
+| Structure | `structure.py`, `loops.py` | basic blocks become a CFG, dominators find loops, output becomes `if` / `while` / `for`, unreachable blocks are pruned |
+| Variables | `variables.py`, `names.py` | registers are merged into variables with SSA webs; names are inferred from the APIs being called |
+| Emit code | `codegen.py`, `backend.py`, `idioms.py` | Luau is generated, functions become `local function`, output is made idiomatic |
+| Polish | `src/tidy.js` | whitespace/indentation plus a real parse check |
 
-## 4. ตัวกันพัง
+## 4. Failure is loud, never silent
 
-หลังยกเสร็จ `src/driver.js` นับว่าโค้ดที่ได้เรียก `nil` กี่จุด ถ้าโค้ดเสียจนเกินเกณฑ์
-มันจะ **ทิ้งผลลัพธ์นั้น** แล้วเขียน behavior trace แทน — ดีกว่าปล่อยโค้ดที่ดูเหมือนใช้ได้แต่ผิด
+After lifting, `src/driver.js` counts how many times the result calls `nil`. If the output is broken
+past a threshold, that result is **discarded** and a behaviour trace is written instead — better than
+shipping code that looks usable but is wrong.
 
-ในทำนองเดียวกัน บล็อกที่ยกไม่ได้จะถูกทิ้งเป็น `error("devirt: ...")` ไม่ใช่เดาเอา
+In the same spirit, blocks the lifter cannot handle become `error("devirt: ...")` markers instead of guesses.
 
-## 5. ค่าคงที่ของโปรโตคอล
+## 5. Protocol constants
 
-`protocol.json` เป็นที่เดียวที่เก็บค่าที่ Node, Python และ Luau ต้องตรงกัน:
-พารามิเตอร์ hash ของ chunk key (`h*31+b` บนไบต์ latin-1, stride 4096), ความยาว nonce (8 ไบต์),
-จังหวะ heartbeat/stall, และรายชื่อ marker (`PROTOS`, `CHUNK`, `TRIGGER`, ...)
+`protocol.json` is the single place for values that Node, Python and Luau must agree on:
+the chunk-key hash parameters (`h*31+b` over latin-1 bytes, 4096-byte stride), the nonce length (8 bytes),
+heartbeat/stall timings, and the marker names (`PROTOS`, `CHUNK`, `TRIGGER`, ...).
 
-`runtime/envlog.luau` มีค่าเดียวกันฝังอยู่ในบรรทัด `local PROTO = {...}` (จำเป็นเมื่อรันเดี่ยวใน Studio)
-ตัวสร้าง harness ทั้งสองฝั่งจะเขียนทับบรรทัดนั้นจาก `protocol.json` ทุกรอบ — แก้ที่ `protocol.json` ที่เดียว
+`runtime/envlog.luau` carries the same values inline in its `local PROTO = {...}` line (needed for
+standalone Studio runs). Both harness builders overwrite that line from `protocol.json` on every run,
+so change values there only.
 
-## 6. ตัวแปรปรับละเอียด
+## 6. Tuning knobs
 
-ทั้งหมดเป็นตัวเลือก ไม่ตั้งก็ได้:
+All optional:
 
-| ตัวแปร | ฝั่ง | ผล |
+| Variable | Side | Effect |
 |---|---|---|
-| `PYTHON_BIN` | Node | คำสั่ง Python ที่จะเรียก |
-| `DEOB_PYPY` | Node | path ของ PyPy |
-| `DEOB_PY_CANDIDATES` | Node | รายชื่อตัวเลือกที่จะแข่งกัน |
-| `DEOB_FAST` | Node | เอาแค่ตัวแรก ไม่แข่ง |
-| `DEOB_KEEP_CFG` | Node | เก็บไฟล์อินพุตของขั้น Python ไว้ดู |
-| `DEOB_RAW` | Node | เซฟ output ดิบทั้งหมดของกล่องทราย |
-| `DEOB_SPIN_CHECKS` | Node | จำนวนรอบตรวจ spin watchdog (default 64) |
-| `DEVIRT_ROOT_SEQ` / `DEVIRT_ALL_FROM` | Python | จุดเริ่มยกโค้ด และยก closure ที่แยกออกมา |
-| `DEVIRT_EXTRA_SEQS` | Python | เพิ่ม proto จาก VM กลุ่มอื่น (คั่นด้วย comma) |
-| `DEVIRT_FULL_ROUNDS` | Python | บังคับเก็บค่าคงที่แบบเต็มรอบ |
-| `DEVIRT_BLOCK_STALL` / `DEVIRT_ROUND_BUDGET` | Python | หยุดเมื่อไม่คืบ N รอบ / เพดานเวลา (วินาที) |
-| `DEVIRT_WALK_LIMIT` | Python | งบการเดินต่อฟังก์ชัน |
-| `DEVIRT_NO_NAMES` | Python | ข้ามการเดาชื่อตัวแปร |
-| `DEVIRT_LOADERS` | Python | ยก proto ของตัวโหลด/ตัวสร้าง VM ด้วย |
-| `DEVIRT_DEBUG` / `DEVIRT_ERRS` / `DEVIRT_TB` / `DEVIRT_TIMING` / `DEVIRT_REQS` / `DEVIRT_BLOCKS` | Python | log ละเอียดขึ้นตามชื่อ |
-| `DEOB_NO_SERVE` / `DEOB_NO_FETCH` | Python | ปิดโหมด harness ที่รันค้างไว้ |
+| `PYTHON_BIN` | Node | Python command to spawn |
+| `DEOB_PYPY` | Node | path to PyPy |
+| `DEOB_PY_CANDIDATES` | Node | which candidates race |
+| `DEOB_FAST` | Node | run only the first candidate |
+| `DEOB_KEEP_CFG` | Node | keep the Python stage's input files |
+| `DEOB_RAW` | Node | save the sandbox's raw output |
+| `DEOB_SPIN_CHECKS` | Node | spin-watchdog check count (default 64) |
+| `DEVIRT_ROOT_SEQ` / `DEVIRT_ALL_FROM` | Python | where lifting starts, and whether detached closures from there are lifted |
+| `DEVIRT_EXTRA_SEQS` | Python | additional protos from other VM groups (comma separated) |
+| `DEVIRT_FULL_ROUNDS` | Python | always run full constant-collection rounds |
+| `DEVIRT_BLOCK_STALL` / `DEVIRT_ROUND_BUDGET` | Python | stop after N rounds without progress / wall-clock cap in seconds |
+| `DEVIRT_WALK_LIMIT` | Python | walk budget per function |
+| `DEVIRT_NO_NAMES` | Python | skip name inference |
+| `DEVIRT_LOADERS` | Python | also lift loader / VM-constructor protos |
+| `DEVIRT_DEBUG`, `DEVIRT_ERRS`, `DEVIRT_TB`, `DEVIRT_TIMING`, `DEVIRT_REQS`, `DEVIRT_BLOCKS` | Python | progressively more logging |
+| `DEOB_NO_SERVE`, `DEOB_NO_FETCH` | Python | disable the long-lived serve harness / live constant fetching |
 
-## 7. ทำไมบางอย่างแกะไม่ได้
+## 7. Why some scripts stay unreadable
 
-- **VM ซ้อนใน VM** — ถ้าโปรแกรมเก็บตรรกะทั้งหมดไว้ใน interpreter ชั้นใน ตัวยกจะได้แค่เปลือก
-  เพราะมันยก "โค้ดที่เรียก interpreter" ได้ แต่ไม่ได้ยกตัว interpreter เอง
-- **ตัวโหลดที่ต้องยืนยันตัวตน** — เนื้อหาถูกส่งมาก็ต่อเมื่อ handshake สด ๆ สำเร็จ ไม่มีคีย์ก็ไม่มีอะไรให้ถอด
-- **กับดักที่อิงเวลาจริง** — ถ้ากลไกกันดัดแปลงหน่วงตามนาฬิกาจริง การรันในกล่องทรายอาจค้าง/สั้นกว่าจริง
+- **A VM inside a VM** — when the program keeps all logic in the inner interpreter, the lift only reaches
+  the code that *calls* the interpreter, not the interpreter itself.
+- **Auth-gated loaders** — content is delivered only after a live handshake; without a key there is nothing
+  to decrypt.
+- **Wall-clock traps** — anti-tamper checks that depend on real time can stall or truncate a sandboxed run.

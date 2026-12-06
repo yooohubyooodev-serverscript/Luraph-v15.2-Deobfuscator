@@ -6,7 +6,7 @@ Everything below was produced by running this tool, not by guessing.
 
 | | |
 |---|---|
-| Target | a public Roblox hub script ("Steal An Egg" build) |
+| Target | [`StealAnEggg`](https://raw.githubusercontent.com/tienkhanh1/Chilli-Hub-Script/main/StealAnEggg) (public Roblox hub build) |
 | Size | 716,164 bytes |
 | Header claim | `Luraph Obfuscator v15.1` |
 | Detected | `luraph_v15  1.00  Luraph v15.2` |
@@ -31,6 +31,10 @@ node deob.js ../StealAnEggg.lua -o ../out.lua --debug --timeout 200 --budget 60
 ## Inner payload
 
 `out.lua.chunk_939969_339868076.luau` — **939,969 bytes**.
+
+Published copy of exactly that file: **<https://pastefy.app/vzLq87RL/raw>**
+(published page: <https://pastefy.app/vzLq87RL>) — byte count matches, and it starts with
+`return setmetatable({PT=function(q,H)local y,W,u,A=3,H[2]; ...`.
 
 Running it standalone fails with:
 

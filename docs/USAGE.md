@@ -1,75 +1,77 @@
-# คู่มือใช้งาน — ทีละขั้น
+# Usage guide — step by step
 
-คู่มือนี้เขียนจากการใช้งานจริงกับสคริปต์ Luraph v15.2 ขนาด 716 KB
-(ผลเต็มอยู่ใน [`VERIFIED-RESULTS.md`](VERIFIED-RESULTS.md))
-ถ้าอยากรู้ว่าข้างในทำงานอย่างไร ไปที่ [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md)
+Written from actual runs against a 716 KB Luraph v15.2 script; the full numbers are in
+[`VERIFIED-RESULTS.md`](VERIFIED-RESULTS.md). For how it works inside, see
+[`HOW-IT-WORKS.md`](HOW-IT-WORKS.md).
 
-> ใช้กับโค้ดที่คุณเป็นเจ้าของ หรือที่ได้รับอนุญาตให้ตรวจสอบ เป้าหมายคือดูว่ามีอะไรร้าย ๆ ซ่อนอยู่ก่อนรัน
-
----
-
-## 0. เตรียมเครื่อง
-
-```bash
-node --version     # ต้อง 18 ขึ้นไป
-python --version   # ต้อง 3.10 ขึ้นไป
-```
-
-ไม่ต้องติดตั้งแพ็กเกจใด ๆ ไบนารี Luau มากับรีโปแล้ว:
-
-```bash
-chmod +x bin/luau bin/luau-ast          # Linux / macOS ทำครั้งเดียว
-```
-
-ถ้าคำสั่ง Python ของคุณไม่ได้ชื่อ `python`/`python3` ให้ตั้ง `PYTHON_BIN`
-(เช่น `export PYTHON_BIN=py` หรือ `set PYTHON_BIN=py` บน Windows)
-ถ้ามี PyPy และอยากให้เร็วขึ้น วางไว้ที่ `pypy/bin/pypy3` (Linux) หรือ `pypy/pypy3.exe` (Windows)
-หรือชี้ด้วย `DEOB_PYPY` — ไม่มีก็ใช้ CPython ปกติได้
+> Use this on code you own or are allowed to review. The point is to find out what is inside
+> before you run it.
 
 ---
 
-## 1. ตรวจก่อนว่าล็อกด้วยอะไร
+## 0. Prepare
 
 ```bash
-node deob.js เป้าหมาย.lua --detect
+node --version     # 18 or newer
+python --version   # 3.10 or newer
 ```
 
-ได้ผลแบบ `ชื่อไฟล์<TAB>plugin<TAB>ความมั่นใจ<TAB>ป้ายชื่อ` เช่น
+There is nothing to install — the Luau binaries are already in `bin/`:
+
+```bash
+chmod +x bin/luau bin/luau-ast          # Linux / macOS, once
+```
+
+If your Python command is not `python` / `python3`, set `PYTHON_BIN`
+(`export PYTHON_BIN=py`, or `set PYTHON_BIN=py` on Windows).
+If you have PyPy and want it faster, put it at `pypy/bin/pypy3` (Linux) or `pypy/pypy3.exe` (Windows),
+or point at it with `DEOB_PYPY`. Without PyPy it simply uses CPython.
+
+---
+
+## 1. Identify the protection first
+
+```bash
+node deob.js target.lua --detect
+```
+
+Output is `file<TAB>plugin<TAB>confidence<TAB>label`:
 
 ```
 StealAnEggg.lua   luraph_v15   1.00   Luraph v15.2
 ```
 
-ความมั่นใจ 1.00 = เจอหัวไฟล์ที่ระบุ v15.2 ตรง ๆ, 0.95 = v15 อื่น, 0.85 = ไม่มีหัวไฟล์แต่รูปทรง VM ใช่
+Confidence `1.00` means a v15.2 header was found verbatim, `0.95` another v15 build,
+`0.85` no header but the VM shape matched.
 
 ---
 
-## 2. ดูพฤติกรรมแบบเร็ว (ปลอดภัยที่สุด)
+## 2. Fast, safest look at behaviour
 
 ```bash
-node deob.js เป้าหมาย.lua --no-devirt -o trace.lua
+node deob.js target.lua --no-devirt -o trace.lua
 ```
 
-รอบนี้สคริปต์จะได้รันในกล่องทรายออฟไลน์ แล้วคืนบันทึกว่ามัน **ไปเรียกอะไร**:
-URL ที่ยิง, remote ที่ยิง, ฟอร์ม UI ที่สร้าง, ไฟล์ที่เขียน, `loadstring` ที่รับโค้ดจากเน็ต
-ใช้ตอนที่ยังไม่อยากแกะทั้งไฟล์ หรือตอนที่ไฟล์นั้นกันการแกะไว้แน่นหนา
+The script runs inside an offline sandbox and the tool reports what it touched: URLs fetched,
+remotes fired, UI built, files written, `loadstring` calls fed from the network.
+Use this when you do not need the whole file lifted, or when the script resists lifting.
 
-ถ้าอยากได้ string ดิบทั้งหมดด้วย เติม `--strings` (จะได้ไฟล์ `.strings.txt`)
+Add `--strings` to also dump every captured string into a `.strings.txt` file.
 
 ---
 
-## 3. แกะเต็มรูปแบบ
+## 3. Full pass
 
 ```bash
-node deob.js เป้าหมาย.lua -o out.lua --debug --timeout 120 --budget 45
+node deob.js target.lua -o out.lua --debug --timeout 120 --budget 45
 ```
 
-- `--debug` จำเป็นถ้าอยากได้ไฟล์กลาง (chunk / protos) เก็บไว้ในโฟลเดอร์เดียวกับ output
-  ถ้าไม่ใส่ ไฟล์กลางจะอยู่ในโฟลเดอร์ชั่วคราวและถูกลบ
-- `--timeout` คือเพดานเวลาแต่ละรอบรัน, `--budget` คืองบเวลาที่สคริปต์ได้รันในกล่องทราย
-  สคริปต์ใหญ่ ๆ ควรเผื่อไว้มากกว่าค่าเริ่มต้น
+- `--debug` is what keeps the intermediate files (chunk, protos) next to the output;
+  without it they live in a temporary directory and are removed.
+- `--timeout` caps each run in seconds, `--budget` is how long the script may execute inside
+  the sandbox. Large scripts need more than the defaults.
 
-สิ่งที่ควรเห็นใน log:
+What the log should look like:
 
 ```
 [*] obfuscator: Luraph v15.2 (detected, 1.00)
@@ -81,91 +83,92 @@ node deob.js เป้าหมาย.lua -o out.lua --debug --timeout 120 --bud
 
 ---
 
-## 4. ไฟล์ที่ได้ และควรอ่านอันไหน
+## 4. Which output file to read
 
-| ไฟล์ | ใช้ทำอะไร |
+| File | Use it for |
 |---|---|
-| `out.lua` | โค้ดที่ยกกลับแล้ว — อ่านตรงนี้ถ้าอยากได้ตรรกะ |
-| `out.lua.chunk_<ขนาด>_<ไอดี>.luau` | **payload ชั้นใน** คือโปรแกรมจริง เปิดอ่านได้เลย string/URL/ชื่อ remote เป็นข้อความธรรมดา |
-| `out.lua.protos.json` | รายการ proto (ฟังก์ชัน VM) พร้อม seq — ใช้เลือกจุดเริ่มเองตอนแกะไม่ครบ |
-| `out.lua.strings.txt` | string ทั้งหมด (เมื่อใช้ `--strings`) |
+| `out.lua` | the lifted code — read this for logic |
+| `out.lua.chunk_<len>_<id>.luau` | **the inner payload**: the real program, strings/URLs/remotes in plain text |
+| `out.lua.protos.json` | proto list with sequence numbers — used to choose a payload root |
+| `out.lua.strings.txt` | every captured string (with `--strings`) |
 
-ลำดับที่แนะนำ: เปิด `.chunk_*.luau` ก่อนเพื่อดูว่าโปรแกรมทำอะไร → ค่อยดู `out.lua` เพื่ออ่านตรรกะ
+Recommended order: open `.chunk_*.luau` to see what the program does, then read `out.lua` for logic.
 
-### payload เปิดเดี่ยว ๆ ไม่ได้ เป็นเรื่องปกติ
+### The payload does not run on its own
 
-ถ้ารันไฟล์ `.chunk_*.luau` ตรง ๆ จะเจอ
-
+```lua
+-- running a .chunk_*.luau file directly:
+Script:1: invalid argument #1 to 'readu8' (buffer expected, got nil)
 ```
-invalid argument #1 to 'readu8' (buffer expected, got nil)
-```
 
-เพราะมันเป็นฟังก์ชันที่รอ buffer จากชั้นนอก ไม่ใช่บั๊ก — เนื้อหาในไฟล์ยังอ่านและวิเคราะห์ได้ครบ
+That is expected: the chunk is a callable waiting for a buffer the outer layer creates.
+The file is still fully readable and analysable.
 
 ---
 
-## 5. สคริปต์ที่ล็อกกับเกม
+## 5. Game-locked scripts
 
-อาการ: ผลออกมาเป็นเปลือกสั้น ๆ (~40 ฟังก์ชัน, `Path2D`, `DescendantAdded`) หรือ error ประมาณ
-`invalid argument #1 to 'create' (size out of range)`
+Symptoms: the output is a short shell (~40 functions, `Path2D`, `DescendantAdded`), or the run errors with
+something like `invalid argument #1 to 'create' (size out of range)`.
 
-1. หา universe id จาก place id:
+1. Get the universe id from the place id:
    `https://apis.roblox.com/universes/v1/places/<PlaceId>/universe`
-2. เขียน `cfg.json`:
+2. Write `cfg.json`:
    ```json
    {"__superz_game_id": 10563114921, "__superz_place_id": 107778070777162}
    ```
-3. ลองแบบเร็ว ๆ ก่อนด้วย `--no-devirt --cfg-json @cfg.json`
-   ถ้า log ขึ้น `run status: finished` และมีโค้ดจริงออกมา = กุญแจถูก
-4. แกะเต็ม แล้วถ้าได้ฟังก์ชันน้อยเกินไป ให้หาว่า payload เริ่มที่ seq ไหน:
+3. Confirm with a fast run: `--no-devirt --cfg-json @cfg.json`.
+   `run status: finished` plus real code means the key is right.
+4. If too few functions come out, find where the payload starts:
 
    ```bash
-   node deob.js เป้าหมาย.lua -o out.lua --debug --devirt-rounds 1 --cfg-json @cfg.json
-   python tools/seqs.py out.lua.protos.json          # ดู "runs by seq"
-   python tools/findproto.py out.lua.protos.json ชื่อที่รู้จัก
+   node deob.js target.lua -o out.lua --debug --devirt-rounds 1 --cfg-json @cfg.json
+   python tools/seqs.py out.lua.protos.json            # "runs by seq"
+   python tools/findproto.py out.lua.protos.json KnownString
    ```
 
-   เปลือกจะอยู่ seq ต้น ๆ แล้วกระโดดไป payload — เอา seq นั้นไปตั้ง
+   The shell occupies the first sequence numbers, then it jumps to the payload — use that number:
 
    ```bash
    DEVIRT_ROOT_SEQ=48 DEVIRT_ALL_FROM=48 DEVIRT_EXTRA_SEQS=47 \
-   node deob.js เป้าหมาย.lua -o out.lua --debug --cfg-json @cfg.json --devirt-rounds 4
+   node deob.js target.lua -o out.lua --debug --cfg-json @cfg.json --devirt-rounds 4
    ```
-   (`DEVIRT_EXTRA_SEQS` ใช้เมื่อโค้ดส่วนที่หายไปอยู่ใน VM อีกกลุ่ม เช่น UI)
+
+   `DEVIRT_EXTRA_SEQS` is for code that lives in a different VM group (for example the UI).
 
 ---
 
-## 6. อ่านผลลัพธ์ให้ถูก
+## 6. Reading the output correctly
 
-| เจอแบบนี้ | ความหมาย |
+| You see | It means |
 |---|---|
-| `error("devirt: ...")` | บล็อกที่ยกไม่ได้ — เครื่องหมาย ไม่ใช่โค้ดจริง |
-| `nil`, `(nil).X`, `if nil then` | ค่าที่ยังแก้ไม่ได้ **ไม่ใช่โค้ดตาย** ห้ามลบทิ้ง |
-| `payload_fn_N` | ฟังก์ชันที่ถูกสร้างแต่ไม่มีโค้ดไหนอ้างถึง (N = ลำดับที่สร้าง) |
-| ชื่ออย่าง `Players`, `localPlayer`, `TweenService` | ชื่อที่เดาจากการใช้งาน — ถูกต้องระดับใช้งานได้ ไม่ใช่ชื่อเดิมของคนเขียน |
+| `error("devirt: ...")` | a block that could not be lifted — a marker, not real code |
+| `nil`, `(nil).X`, `if nil then` | an unresolved value, **not** dead code — never delete it |
+| `payload_fn_N` | a closure no recovered code references (N = creation order) |
+| names like `Players`, `localPlayer`, `TweenService` | names inferred from usage — usable, not the author's originals |
 
 ---
 
-## 7. เวลาช้า / ผลไม่ครบ ทำอย่างไร
+## 7. Slow or incomplete
 
-| อาการ | ทางแก้ |
+| Symptom | Fix |
 |---|---|
-| `Python not found` | ติดตั้ง Python 3.10+ หรือตั้ง `PYTHON_BIN` |
-| อยากเร็วที่สุด | `DEOB_FAST=1` และ `--devirt-rounds 1` |
-| อยากครบที่สุด | `DEVIRT_BLOCK_STALL=8` `DEVIRT_ROUND_BUDGET=600` และเผื่อ `--timeout`/`--budget` เยอะขึ้น |
-| ยังเหลือ `error("devirt: ...")` เยอะ | **รันซ้ำ** — ผลขึ้นกับ hash order จริง ๆ เคยเจอจาก 20 บล็อกเหลือ 0 |
-| ไม่อยากให้มันเดาชื่อตัวแปร | `DEVIRT_NO_NAMES=1` |
-| อยากเห็นทุกอย่างที่ดักได้ | `DEOB_RAW=raw.txt` แล้วรันใหม่ |
+| `Python not found` | install Python 3.10+ or set `PYTHON_BIN` |
+| Want the fastest run | `DEOB_FAST=1` with `--devirt-rounds 1` |
+| Want the most complete run | `DEVIRT_BLOCK_STALL=8`, `DEVIRT_ROUND_BUDGET=600`, larger `--timeout`/`--budget` |
+| Many `error("devirt: ...")` left | **run it again** — results depend on hash order; one script went from 20 unlifted blocks to 0 on a second run |
+| Do not want inferred names | `DEVIRT_NO_NAMES=1` |
+| Want to see everything captured | `DEOB_RAW=raw.txt` and re-run |
 | `permission denied: bin/luau` | `chmod +x bin/luau bin/luau-ast` |
-| สคริปต์เป็นตัวโหลดที่ต้องล็อกอิน/ใช้คีย์ | แกะไม่ได้ — ใช้ `--no-devirt` ดูพฤติกรรมแทน |
+| Script is an auth-gated / key-gated loader | it cannot be decrypted offline — use `--no-devirt` and read the behaviour |
 
 ---
 
-## 8. รันหลายไฟล์ทีเดียว
+## 8. Many files at once
 
 ```bash
-node deob.js โฟลเดอร์/                 # ทุกไฟล์ .lua/.luau ในโฟลเดอร์
-node deob.js a.lua b.lua c.luau        # หลายไฟล์ (ผลแยกโฟลเดอร์ output/ ของแต่ละไฟล์)
+node deob.js folder/                 # every .lua/.luau inside
+node deob.js a.lua b.lua c.luau      # several files, each into its own output/ folder
 ```
 
-ถ้าใส่หลายไฟล์ `-o` จะถูกเมิน (มีคำเตือนบอก)
+With several inputs `-o` is ignored, and the tool tells you so.
