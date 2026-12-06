@@ -244,3 +244,4 @@ being blamed for everything. กองทัพพร้อมรบ ขาด�
 MIT — see [`LICENSE`](LICENSE).
 
 # kkso882
+# Oh, you thought I wrote all of this myself? Haha, no way! I used an army of AI to write it all, but I found the formulas myself.
