@@ -3,59 +3,6 @@
 A standalone tool that turns Luau scripts locked by **Luraph v15.x** back into readable source.
 It exists so you can see what a script actually does **before** you run it.
 
-## Credits — the AI army
-
-Made by **[@yooohubyooodev-serverscript](https://github.com/yooohubyooodev-serverscript)** — a human, allegedly.
-Everything below is the standing army of models that supplied autocomplete, moral support and
-unsolicited opinions during development. Roll call, in no particular order of loyalty:
-
-| Rank | Unit | Summoning address |
-|---|---|---|
-| General | OpenAI (ChatGPT) | `support@openai.com` · [help.openai.com](https://help.openai.com) |
-| Commander | Anthropic (Claude) | no public inbox · [support.claude.com](https://support.claude.com) |
-| Field marshal | Google DeepMind (Gemini) | [support.google.com/gemini](https://support.google.com/gemini) |
-| Quartermaster | Mistral AI | `press@mistral.ai` · [help.mistral.ai](https://help.mistral.ai) |
-| Sergeant | Cohere | `support@cohere.com` |
-| Scout | Perplexity | `support@perplexity.ai` |
-| Wildcard | xAI (Grok) | `media@x.ai` · [x.ai/contact](https://x.ai/contact) |
-| Speed unit | Groq | `support@groq.com` |
-| Heavy artillery | Together AI | `support@together.ai` |
-| Painter | Stability AI | `press@stability.ai`, `partners@stability.ai` |
-| Voice unit | ElevenLabs | `support@elevenlabs.io` |
-| Bard | Suno | `support@suno.com`, `billing@suno.com` |
-| Darkroom | Black Forest Labs (FLUX) | `info@blackforestlabs.ai` |
-| Illustrator | Ideogram | `support@ideogram.ai`, `press@ideogram.ai` |
-| Librarian | Hugging Face | [forums](https://discuss.huggingface.co) / Discord |
-| Cryptographer | DeepSeek | [platform.deepseek.com](https://platform.deepseek.com) |
-| Night shift | Moonshot AI (Kimi) | [platform.moonshot.ai](https://platform.moonshot.ai) |
-| Eastern front | Alibaba Qwen | [Alibaba Cloud support](https://www.alibabacloud.com/support) |
-| Veteran | AI21 Labs | [ai21.com/contact](https://www.ai21.com/contact) |
-| Ally | Aleph Alpha | [aleph-alpha.com/contact](https://aleph-alpha.com/contact) |
-| Scribe | Writer | [writer.com/contact](https://writer.com/contact) |
-| Dreamer | Midjourney | [docs.midjourney.com](https://docs.midjourney.com) |
-| Camera crew | Runway | [help.runwayml.com](https://help.runwayml.com) |
-| Roleplayer | Character.AI | [support.character.ai](https://support.character.ai) |
-| Copy machine | Replicate | [replicate.com/docs](https://replicate.com/docs) |
-| Lighting | Luma AI | [lumalabs.ai](https://lumalabs.ai) |
-| Animation | Pika | [pika.art](https://pika.art) |
-| News anchor | Synthesia | [synthesia.io/contact](https://www.synthesia.io/contact) |
-| Avatar unit | HeyGen | [heygen.com/contact](https://www.heygen.com/contact) |
-| Ears | Deepgram | [deepgram.com/contact](https://deepgram.com/contact) |
-| Ears (reserve) | AssemblyAI | [assemblyai.com/contact](https://www.assemblyai.com/contact) |
-| Therapist | Hume AI | [hume.ai](https://www.hume.ai) |
-| B-side | Udio | [udio.com](https://www.udio.com) |
-| Researcher | Sakana AI | [sakana.ai](https://sakana.ai) |
-| Tiny unit | Liquid AI | [liquid.ai](https://www.liquid.ai) |
-| Reserve | Inflection AI | [inflection.ai](https://inflection.ai) |
-| Reserve | Adept | [adept.ai](https://www.adept.ai) |
-| Reserve | Imbue | [imbue.com](https://imbue.com) |
-| Reserve | Poolside | [poolside.ai](https://poolside.ai) |
-| This repo's sergeant | Buffy (Freebuff) | [freebuff.com](https://freebuff.com) |
-
-No email was sent in the making of this deobfuscator. These are the public support/press
-addresses the companies publish themselves — please don't spam them, the robots are busy
-being blamed for everything. กองทัพพร้อมรบ ขาดอย่างเดียวคือ API key.
-
 ---
 
 ## Before / after — a real run
@@ -238,6 +185,59 @@ docs/                     usage guide, internals, verified results
 ```
 
 Detailed guide: [`docs/USAGE.md`](docs/USAGE.md) — internals: [`docs/HOW-IT-WORKS.md`](docs/HOW-IT-WORKS.md)
+
+## Contributors
+
+Made by **[@yooohubyooodev-serverscript](https://github.com/yooohubyooodev-serverscript)** — a human, allegedly —
+plus the standing army of models that supplied autocomplete, moral support and unsolicited
+opinions during development. Roll call, in no particular order of loyalty:
+
+| Rank | Unit | Summoning address |
+|---|---|---|
+| General | OpenAI (ChatGPT) | `support@openai.com` · [help.openai.com](https://help.openai.com) |
+| Commander | Anthropic (Claude) | no public inbox · [support.claude.com](https://support.claude.com) |
+| Field marshal | Google DeepMind (Gemini) | [support.google.com/gemini](https://support.google.com/gemini) |
+| Quartermaster | Mistral AI | `press@mistral.ai` · [help.mistral.ai](https://help.mistral.ai) |
+| Sergeant | Cohere | `support@cohere.com` |
+| Scout | Perplexity | `support@perplexity.ai` |
+| Wildcard | xAI (Grok) | `media@x.ai` · [x.ai/contact](https://x.ai/contact) |
+| Speed unit | Groq | `support@groq.com` |
+| Heavy artillery | Together AI | `support@together.ai` |
+| Painter | Stability AI | `press@stability.ai`, `partners@stability.ai` |
+| Voice unit | ElevenLabs | `support@elevenlabs.io` |
+| Bard | Suno | `support@suno.com`, `billing@suno.com` |
+| Darkroom | Black Forest Labs (FLUX) | `info@blackforestlabs.ai` |
+| Illustrator | Ideogram | `support@ideogram.ai`, `press@ideogram.ai` |
+| Librarian | Hugging Face | [forums](https://discuss.huggingface.co) / Discord |
+| Cryptographer | DeepSeek | [platform.deepseek.com](https://platform.deepseek.com) |
+| Night shift | Moonshot AI (Kimi) | [platform.moonshot.ai](https://platform.moonshot.ai) |
+| Eastern front | Alibaba Qwen | [Alibaba Cloud support](https://www.alibabacloud.com/support) |
+| Veteran | AI21 Labs | [ai21.com/contact](https://www.ai21.com/contact) |
+| Ally | Aleph Alpha | [aleph-alpha.com/contact](https://aleph-alpha.com/contact) |
+| Scribe | Writer | [writer.com/contact](https://writer.com/contact) |
+| Dreamer | Midjourney | [docs.midjourney.com](https://docs.midjourney.com) |
+| Camera crew | Runway | [help.runwayml.com](https://help.runwayml.com) |
+| Roleplayer | Character.AI | [support.character.ai](https://support.character.ai) |
+| Copy machine | Replicate | [replicate.com/docs](https://replicate.com/docs) |
+| Lighting | Luma AI | [lumalabs.ai](https://lumalabs.ai) |
+| Animation | Pika | [pika.art](https://pika.art) |
+| News anchor | Synthesia | [synthesia.io/contact](https://www.synthesia.io/contact) |
+| Avatar unit | HeyGen | [heygen.com/contact](https://www.heygen.com/contact) |
+| Ears | Deepgram | [deepgram.com/contact](https://deepgram.com/contact) |
+| Ears (reserve) | AssemblyAI | [assemblyai.com/contact](https://www.assemblyai.com/contact) |
+| Therapist | Hume AI | [hume.ai](https://www.hume.ai) |
+| B-side | Udio | [udio.com](https://www.udio.com) |
+| Researcher | Sakana AI | [sakana.ai](https://sakana.ai) |
+| Tiny unit | Liquid AI | [liquid.ai](https://www.liquid.ai) |
+| Reserve | Inflection AI | [inflection.ai](https://inflection.ai) |
+| Reserve | Adept | [adept.ai](https://www.adept.ai) |
+| Reserve | Imbue | [imbue.com](https://imbue.com) |
+| Reserve | Poolside | [poolside.ai](https://poolside.ai) |
+| This repo's sergeant | Buffy (Freebuff) | [freebuff.com](https://freebuff.com) |
+
+No email was sent in the making of this deobfuscator. These are the public support/press
+addresses the companies publish themselves — please don't spam them, the robots are busy
+being blamed for everything. กองทัพพร้อมรบ ขาดอย่างเดียวคือ API key.
 
 ## License
 
