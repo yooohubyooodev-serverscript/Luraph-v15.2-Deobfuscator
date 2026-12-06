@@ -135,6 +135,13 @@ Two outcomes are possible:
   `.strings.txt` (every string the nested layer decrypted while executing inside the
   parent trace) and the behaviour trace.
 
+The same applies to whole files that end with `):Name(...)`: Luraph's module output mode
+compiles the program into call arguments that only the loader supplies. The tool flags
+these up front (`module-style entry`) and, when the trace fails before capturing anything,
+explains why instead of writing a silent empty result. If the outer layer does lift but
+comes out as a thin shell (a few hundred bytes), the report points at the recovered
+`.chunk_*.luau` — that is where the program actually is.
+
 Side artifacts (`.strings.txt`, `.protos.json`, `.chunk_*.luau`) are now copied next to
 the result even without `--debug` — previously they landed in a temp dir that was deleted.
 

@@ -137,6 +137,28 @@ const NESTED_VM_NOTE =
   "    The parent's .strings.txt still contains every string the nested layer\n" +
   '    decrypted while executing inside the parent trace.\n';
 
+const ARGV_ENTRY_RE = /\):\s*[A-Za-z_]\w*\s*\(\s*\.\.\.\s*\)\s*;\s*$/;
+
+// A lifted layer under 500 bytes is either empty (trace failed before any code
+// ran) or a thin shell around a recovered chunk. Say which, instead of
+// presenting a useless result as success.
+function reportThinResult(final, copied, tag) {
+  let size = 0;
+  try { size = fs.statSync(final).size; } catch { return; }
+  if (size >= 500) return;
+  const chunks = copied.filter(p => /\.chunk_\d+_\d+\.luau$/.test(p));
+  if (chunks.length > 0) {
+    process.stderr.write(`[!] ${tag}: the lifted outer layer is a thin shell (${size} bytes) — the real program is the recovered chunk:\n`);
+    for (const c of chunks) process.stderr.write(`    ${c}\n`);
+  } else if (size < 64) {
+    process.stderr.write(
+      `[!] ${tag}: the trace produced nothing liftable — this file is a Luraph VM module whose\n` +
+      '    entry (":...(...)" at the end of the file) receives its program as call arguments\n' +
+      '    from a loader. Standalone execution fails before any code runs, so without the\n' +
+      '    loader there is nothing to devirtualize.\n');
+  }
+}
+
 // A recovered chunk may itself be obfuscated (a VM inside a VM). Feed every
 // chunk that still detects as an obfuscator back through the full pipeline,
 // depth-limited. Plain payloads (the real program) are left as they are.
@@ -228,6 +250,10 @@ async function processFile(absInput, args) {
 
   process.stderr.write(`[*] obfuscator: ${plugin.label} (detected, ${confidence.toFixed(2)})\n`);
 
+  if (ARGV_ENTRY_RE.test(source)) {
+    process.stderr.write('[*] module-style entry (":...(...)" at the end): this file expects call arguments from its loader; the trace may fail before capturing anything\n');
+  }
+
   const outdir = path.join(path.dirname(absInput), 'output');
   fs.mkdirSync(outdir, { recursive: true });
 
@@ -280,6 +306,7 @@ async function processFile(absInput, args) {
       process.stderr.write(`[+] result: ${final}\n`);
       const copied = copyArtifacts(job, final);
       await recurseChunks(copied, args);
+      reportThinResult(final, copied, path.basename(absInput));
       return final;
     }
     process.stderr.write(`[!] no result for ${path.basename(absInput)}\n`);

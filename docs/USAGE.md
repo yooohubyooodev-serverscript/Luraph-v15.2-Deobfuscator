@@ -106,6 +106,15 @@ that only executes with call arguments from its parent VM cannot run standalone;
 says so explicitly, and the parent's `.strings.txt` remains the best view of what that
 layer does.
 
+### Module-style files (":...(...)" at the end)
+
+Some Luraph output modes produce a file ending in `):Name(...)` — a VM whose program is
+passed in as call arguments by an external loader. The tool flags this shape up front.
+If the trace then fails (`invalid argument #1 to 'readu8'`, `'unpack': data string too
+short`), nothing was liftable and the log explains why. A lifted result that is only a
+few hundred bytes while a `.chunk_*.luau` exists means the outer layer is a shell; read
+the chunk instead.
+
 ### The payload does not run on its own
 
 ```lua
