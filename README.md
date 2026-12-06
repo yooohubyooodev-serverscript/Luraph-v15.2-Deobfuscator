@@ -94,6 +94,7 @@ Output files:
 | `--devirt-rounds` | `200` | max constant-collection rounds |
 | `--executor` | `Wave` | the executor identity the sandbox imitates |
 | `--cfg-json @file.json` | – | extra sandbox configuration (e.g. `GameId`) |
+| `--depth` | `1` | auto-reprocess recovered chunks that still detect as an obfuscator (a VM inside a VM); `0` turns it off |
 | `--plugin` | auto | force a specific deobfuscator plugin |
 | `--no-hooks`, `--no-fold`, `--keep-preamble` | off | internal debugging only |
 
@@ -117,10 +118,32 @@ node deob.js target.lua --cfg-json @cfg.json -o out.lua --debug
 If the result is only a short shell (~40 functions, `Path2D`, `DescendantAdded`), the game id is wrong
 or the payload starts elsewhere — inspect `out.lua.protos.json` and set `DEVIRT_ROOT_SEQ`.
 
+## Nested VM layers (a VM inside a VM)
+
+Some scripts protect the payload a second time: the chunk the outer VM `loadstring`s is
+itself a Luraph VM. After a run the tool now checks every recovered chunk and runs the
+full pipeline on the ones that still detect as an obfuscator (`--depth`, default 1).
+
+Two outcomes are possible:
+
+- The chunk is a **plain payload** (like the StealAnEggg one) — reported as the recovered
+  program, nothing further to do.
+- The chunk is a **nested VM runtime** — the tool tries it standalone. If the run fails
+  with a `buffer expected, got nil` style error, the chunk receives its program (bytecode
+  and constants) as call arguments from the parent VM, so it cannot execute on its own;
+  the tool says so instead of pretending. What you still get is the parent's
+  `.strings.txt` (every string the nested layer decrypted while executing inside the
+  parent trace) and the behaviour trace.
+
+Side artifacts (`.strings.txt`, `.protos.json`, `.chunk_*.luau`) are now copied next to
+the result even without `--debug` — previously they landed in a temp dir that was deleted.
+
 ## Known limitations
 
 - **The innermost VM interpreter is not lifted to pseudocode** (`PT`, `W`, `H`, `ef`, `jf`, `Xf`).
   Code around it is readable; logic kept inside the nested VM only comes out partially.
+  A nested VM that needs call arguments from its parent cannot run standalone at all —
+  see *Nested VM layers* above.
 - Blocks that cannot be lifted are left as `error("devirt: ...")` — deliberate, visible markers.
 - `if nil then` and `(nil).X` are unresolved values, **not** dead code. Do not delete them.
 - Auth-gated loaders (Luarmor) return nothing without a valid key, so they cannot be decrypted offline;

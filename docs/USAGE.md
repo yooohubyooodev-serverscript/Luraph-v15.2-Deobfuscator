@@ -67,7 +67,11 @@ node deob.js target.lua -o out.lua --debug --timeout 120 --budget 45
 ```
 
 - `--debug` is what keeps the intermediate files (chunk, protos) next to the output;
-  without it they live in a temporary directory and are removed.
+  without it they live in a temporary directory and are removed. Side artifacts
+  (`.strings.txt`, `.protos.json`, `.chunk_*.luau`) are still copied next to the final
+  result either way.
+- `--depth <n>` (default `1`) reprocesses recovered chunks that still detect as an
+  obfuscator (a VM inside a VM). `--depth 0` turns this off.
 - `--timeout` caps each run in seconds, `--budget` is how long the script may execute inside
   the sandbox. Large scripts need more than the defaults.
 
@@ -93,6 +97,14 @@ What the log should look like:
 | `out.lua.strings.txt` | every captured string (with `--strings`) |
 
 Recommended order: open `.chunk_*.luau` to see what the program does, then read `out.lua` for logic.
+
+### Nested VM layers
+
+If a recovered chunk still detects as Luraph, the tool runs the full pipeline on it
+automatically (`--depth`) and writes the result as `<chunk>.inner.lua`. A nested chunk
+that only executes with call arguments from its parent VM cannot run standalone; the log
+says so explicitly, and the parent's `.strings.txt` remains the best view of what that
+layer does.
 
 ### The payload does not run on its own
 
