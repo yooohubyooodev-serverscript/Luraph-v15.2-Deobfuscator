@@ -29,7 +29,8 @@ function parseArgs(argv) {
     devirtRounds: 200,
     executor: 'Wave',
     inputText: null,
-    depth: 1,
+    depth: 4,
+    layer: 1,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -187,7 +188,14 @@ function reportThinResult(final, copied, tag) {
 // chunk that still detects as an obfuscator back through the full pipeline,
 // depth-limited. Plain payloads (the real program) are left as they are.
 async function recurseChunks(copied, args) {
-  if (!args.depth || args.depth <= 0) return;
+  if (!args.depth || args.depth <= 0) {
+    const deeper = copied.filter(p => /\.chunk_\d+_\d+\.luau$/.test(p));
+    if (deeper.length) {
+      process.stderr.write(`[*] ${deeper.length} nested chunk(s) left unprocessed (--depth 0)\n`);
+    }
+    return;
+  }
+  const layer = args.layer || 1;
   const chunkFiles = copied.filter(p => /\.chunk_\d+_\d+\.luau$/.test(p));
   for (const chunkPath of chunkFiles) {
     const tag = path.basename(chunkPath);
@@ -198,15 +206,16 @@ async function recurseChunks(copied, args) {
       continue;
     }
     if (det.plugin.name === 'generic' || det.confidence < 0.5) {
-      process.stderr.write(`[*] ${tag}: plain payload recovered (no nested obfuscation) — this is the recovered program\n`);
+      process.stderr.write(`[*] layer ${layer + 1}: ${tag} looks like a plain payload (no nested obfuscation) — this is the recovered program\n`);
       continue;
     }
-    process.stderr.write(`[*] ${tag}: nested ${det.plugin.label} (${det.confidence.toFixed(2)}); running the pipeline on it (--depth ${args.depth})\n`);
+    process.stderr.write(`[*] layer ${layer + 1}: ${tag} is nested ${det.plugin.label} (${det.confidence.toFixed(2)}); running the pipeline on it (depth left ${args.depth})\n`);
     const childArgs = Object.assign({}, args, {
       inputs: [chunkPath],
       output: chunkPath.replace(/\.luau$/, '.inner.lua'),
       strings: true,
       depth: args.depth - 1,
+      layer: layer + 1,
     });
     const argsPath = chunkPath.replace(/\.luau$/, '.args.txt');
     if (fs.existsSync(argsPath)) {
@@ -221,10 +230,45 @@ async function recurseChunks(copied, args) {
       if (childResult && fs.existsSync(childResult) && fs.statSync(childResult).size < 64) {
         process.stderr.write(NESTED_VM_NOTE.replace(/\{tag\}/g, tag));
       }
+      if (childResult && fs.existsSync(childResult) && fs.statSync(childResult).size >= 64) {
+        LAYER_CHAIN.push({ layer: layer + 1, file: path.basename(chunkPath), obfuscator: det.plugin.label });
+      }
     } catch (err) {
-      process.stderr.write(`[!] recursion into ${tag} failed: ${err.message || err}\n`);
+      process.stderr.write(`[!] layer ${layer + 1}: recursion into ${tag} failed: ${err.message || err}\n`);
     }
   }
+}
+
+const LAYER_CHAIN = [];
+
+function reportLayerChain() {
+  if (LAYER_CHAIN.length === 0) return;
+  process.stderr.write('\n[*] layer chain (outer -> inner):\n');
+  process.stderr.write('    1  input file\n');
+  const seen = new Set();
+  for (const c of LAYER_CHAIN) {
+    const key = `${c.layer}:${c.file}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    process.stderr.write(`    ${c.layer}  ${c.file}  (${c.obfuscator})\n`);
+  }
+  process.stderr.write(
+    '[*] the innermost interpreter is not liftable to source; each layer above it is,\n' +
+    '    and every string each layer decrypted is in that layer\'s .strings.txt\n');
+  const outDir = path.dirname(path.resolve(process.argv[2] || '.'));
+  const chainPath = path.join(outDir, 'layer-chain.txt');
+  const lines = ['layer\tfile\tobfuscator', '1\t(input file)\t(input)'];
+  const written = new Set();
+  for (const c of LAYER_CHAIN) {
+    const key = `${c.layer}:${c.file}`;
+    if (written.has(key)) continue;
+    written.add(key);
+    lines.push(`${c.layer}\t${c.file}\t${c.obfuscator}`);
+  }
+  try {
+    fs.writeFileSync(chainPath, lines.join('\n') + '\n');
+    process.stderr.write(`[+] layer chain written: ${chainPath}\n`);
+  } catch {}
 }
 
 function collectInputFiles(rawPaths) {
@@ -356,6 +400,7 @@ async function main() {
 
   if (args.inputs.length === 0) {
     console.error('Usage: node deob.js <input.lua | folder> [more_files_or_folders...] [-o <output.lua>] [--plugin <name>] [--no-devirt] [--debug] [--detect] [--depth <n>]');
+    console.error('    --depth <n>   how many nested VM layers to follow (default 4; 0 = outer layer only)');
     process.exit(2);
   }
 
@@ -384,7 +429,8 @@ async function main() {
   let failed = 0;
 
   for (const file of files) {
-    process.stderr.write(`\n[*] processing ${file}\n`);
+    const L = args.layer || 1;
+    process.stderr.write(`\n[*] ${L > 1 ? `layer ${L}: ` : ''}processing ${file}\n`);
     try {
       const res = await processFile(file, args);
       if (res) succeeded++;
@@ -395,6 +441,7 @@ async function main() {
     }
   }
 
+  reportLayerChain();
   process.stderr.write(`\n[*] done: ${succeeded} succeeded, ${failed} failed out of ${files.length}\n`);
   if (failed > 0 && succeeded === 0) process.exit(1);
 }

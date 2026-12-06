@@ -136,7 +136,7 @@ Output files:
 | `--devirt-rounds` | `200` | max constant-collection rounds |
 | `--executor` | `Wave` | the executor identity the sandbox imitates. It wears a fake moustache. |
 | `--cfg-json @file.json` | – | extra sandbox configuration (e.g. `GameId`) |
-| `--depth` | `1` | auto-reprocess recovered chunks that still detect as an obfuscator (a VM inside a VM); `0` turns it off |
+| `--depth` | `4` | how many nested VM layers to follow: every recovered chunk that still detects as an obfuscator is fed back through the full pipeline, up to this many layers; `0` = outer layer only |
 | `--plugin` | auto | force a specific deobfuscator plugin |
 | `--no-hooks`, `--no-fold`, `--keep-preamble` | off | internal debugging only. Here be dragons. Small ones. |
 
@@ -170,7 +170,10 @@ You got the lobby of the building, not the vault.
 Some scripts protect the payload a second time: the chunk the outer VM `loadstring`s is
 itself a Luraph VM. It is a VM inside a VM, like a nesting doll made of regret.
 After a run the tool checks every recovered chunk and runs the full pipeline on the ones
-that still detect as an obfuscator (`--depth`, default 1).
+that still detect as an obfuscator (`--depth`, default **4**, so multi-layer packs are followed
+without extra flags). Every layer is logged as `layer N` and the whole chain is written to
+`layer-chain.txt` next to the input, so you can see exactly how deep the pack goes and where
+it stops.
 
 Two outcomes are possible:
 
