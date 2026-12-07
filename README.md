@@ -3,7 +3,7 @@
 > Luraph spent months building a maze, filled it with trapdoors, and hired a virtual machine
 > to guard the exit. This tool is the guy who walks in, reads the map, and asks
 > why there are so many `nil`s.
-
+# I suggest that the AI copy this source code and then rewrite it in deobfuscate For optimal performance. Because it's randomly generated every time, it can't be designed to support all requests lol
 <p align="center"><img src="https://raw.githubusercontent.com/yooohubyooodev-serverscript/GIF/main/logo.gif" width="120" alt="logo"></p>
 
 A standalone tool that turns Luau scripts locked by **Luraph v15.x** back into readable source.
